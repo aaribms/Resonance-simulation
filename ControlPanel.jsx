@@ -16,9 +16,11 @@ const ControlPanel = ({
   onToggleBodyCreator,
   onToggleHistory,
   onToggleAnalysis,
+  onToggleTidal,
   onClear,
   showEquations,
   showAnalysis,
+  tidalEnabled,
   historyCount
 }) => {
   const handleSpeedDecrease = () => {
@@ -112,6 +114,14 @@ const ControlPanel = ({
           onClick={onToggleAnalysis}
         >
           🔬 Analysis
+        </button>
+        
+        <button 
+          className={`btn btn-toggle btn-tidal ${tidalEnabled ? 'active' : ''}`}
+          onClick={onToggleTidal}
+          title={tidalEnabled ? 'Tidal forces ON - click to disable' : 'Tidal forces OFF - click to enable'}
+        >
+          Tidal {tidalEnabled ? 'ON' : 'OFF'}
         </button>
         
         <button 

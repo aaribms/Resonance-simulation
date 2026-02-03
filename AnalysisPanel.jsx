@@ -3,7 +3,7 @@ import React, { useState } from 'react';
 const API_URL = 'http://localhost:8000/api';
 
 function AnalysisPanel({ analysis, onClose }) {
-  const [activeTab, setActiveTab] = useState('orbital');
+  const [activeTab, setActiveTab] = useState('summary');
   const [exportStatus, setExportStatus] = useState('');
 
   const handleExportData = async () => {
@@ -117,6 +117,10 @@ function AnalysisPanel({ analysis, onClose }) {
     );
   }
 
+  const expSummary = analysis.experiment_summary || {};
+  const initialConds = expSummary.initial_conditions || {};
+  const lockTracking = expSummary.lock_tracking || {};
+
   return (
     <div className="analysis-panel">
       <div className="panel-header">
@@ -124,7 +128,28 @@ function AnalysisPanel({ analysis, onClose }) {
         <button className="close-btn" onClick={onClose}>×</button>
       </div>
 
+      {/* QUICK EXPORT BAR */}
+      <div className="quick-export-bar">
+        <span className="export-label">📊 Export Data:</span>
+        <button className="quick-export-btn csv" onClick={handleExportData}>
+          CSV Raw Data
+        </button>
+        <button className="quick-export-btn analysis" onClick={handleExportAnalysis}>
+          CSV Analysis
+        </button>
+        <button className="quick-export-btn clipboard" onClick={handleCopySpreadsheet}>
+          📋 Copy for Spreadsheet
+        </button>
+        {exportStatus && <span className="quick-status">{exportStatus}</span>}
+      </div>
+
       <div className="analysis-tabs">
+        <button 
+          className={`tab ${activeTab === 'summary' ? 'active' : ''}`}
+          onClick={() => setActiveTab('summary')}
+        >
+          Experiment Summary
+        </button>
         <button 
           className={`tab ${activeTab === 'orbital' ? 'active' : ''}`}
           onClick={() => setActiveTab('orbital')}
@@ -147,11 +172,115 @@ function AnalysisPanel({ analysis, onClose }) {
           className={`tab ${activeTab === 'export' ? 'active' : ''}`}
           onClick={() => setActiveTab('export')}
         >
-          Export Data
+          Export Options
         </button>
       </div>
 
       <div className="panel-content">
+        {/* EXPERIMENT SUMMARY TAB */}
+        {activeTab === 'summary' && (
+          <div className="summary-tab">
+            <h4>Experiment Overview</h4>
+            
+            {/* Initial Conditions */}
+            <div className="summary-section initial-conditions">
+              <h5>📋 Initial Conditions (At Start)</h5>
+              <div className="summary-grid">
+                <div className="summary-item highlight">
+                  <span className="label">Target Resonance:</span>
+                  <span className="value">{expSummary.target_resonance || 'Not Set'}</span>
+                </div>
+                {initialConds.central_body && (
+                  <div className="summary-item">
+                    <span className="label">Central Body:</span>
+                    <span className="value">{initialConds.central_body.name} ({initialConds.central_body.mass?.toFixed(4)} M☉)</span>
+                  </div>
+                )}
+              </div>
+              
+              {initialConds.orbiting_bodies?.length > 0 && (
+                <table className="initial-table">
+                  <thead>
+                    <tr>
+                      <th>Planet</th>
+                      <th>Mass (M☉)</th>
+                      <th>Distance (AU)</th>
+                      <th>Velocity (AU/yr)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {initialConds.orbiting_bodies.map((body, idx) => (
+                      <tr key={idx}>
+                        <td>{body.name}</td>
+                        <td>{body.mass?.toExponential(2)}</td>
+                        <td>{body.distance?.toFixed(4)}</td>
+                        <td>{body.velocity_magnitude?.toFixed(4)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              {(!initialConds.orbiting_bodies || initialConds.orbiting_bodies.length === 0) && (
+                <p className="no-data">Load a preset to record initial conditions.</p>
+              )}
+            </div>
+
+            {/* Results */}
+            <div className="summary-section results">
+              <h5>📊 Experiment Results (Current)</h5>
+              <div className="summary-grid">
+                <div className={`summary-item highlight ${expSummary.did_lock ? 'success' : 'warning'}`}>
+                  <span className="label">Did It Lock?</span>
+                  <span className="value big">{expSummary.did_lock ? 'YES ✓' : 'NO ✗'}</span>
+                </div>
+                <div className="summary-item">
+                  <span className="label">Final State:</span>
+                  <span className={`value state-${(expSummary.final_state || 'running').toLowerCase()}`}>
+                    {expSummary.final_state || 'RUNNING'}
+                  </span>
+                </div>
+              </div>
+
+              {Object.keys(lockTracking).length > 0 && (
+                <table className="lock-table">
+                  <thead>
+                    <tr>
+                      <th>Body Pair</th>
+                      <th>First Lock Time</th>
+                      <th>Time Locked</th>
+                      <th>Current Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {Object.entries(lockTracking).map(([pair, data], idx) => (
+                      <tr key={idx}>
+                        <td>{pair}</td>
+                        <td>{data.first_lock_time ? `${data.first_lock_time.toFixed(3)} yr` : 'Never'}</td>
+                        <td>{data.total_locked_time?.toFixed(3)} yr</td>
+                        <td className={`status-${(data.current_status || '').toLowerCase().replace(' ', '-')}`}>
+                          {data.current_status || 'Unknown'}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+              {Object.keys(lockTracking).length === 0 && (
+                <p className="no-data">Run simulation longer to track lock timing.</p>
+              )}
+            </div>
+
+            <div className="summary-actions">
+              <button className="export-summary-btn" onClick={handleCopySpreadsheet}>
+                📋 Copy Complete Report to Clipboard
+              </button>
+              <button className="export-summary-btn secondary" onClick={handleExportAnalysis}>
+                💾 Download CSV
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* ORBITAL DATA TAB */}
         {activeTab === 'orbital' && (
           <div className="orbital-tab">

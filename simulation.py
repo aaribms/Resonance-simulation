@@ -113,12 +113,89 @@ class ResonanceAnalyzer:
         self.max_conjunctions: int = 100
         self.max_data_records: int = 10000
         
+        # Experiment tracking for data export
+        self.initial_conditions: Dict[str, Any] = {}
+        self.target_resonance: str = "Unknown"
+        self.lock_tracking: Dict[str, Dict] = {}  # Track lock state per body pair
+        self.experiment_start_time: float = 0.0
+        self.final_state: str = "RUNNING"  # RUNNING, LOCKED, DRIFTED, COLLISION, EJECTION
+        
     def reset(self):
         """Reset all analysis data."""
         self.orbit_data = {}
         self.conjunctions = []
         self.resonance_history = []
         self.data_records = []
+        self.initial_conditions = {}
+        self.target_resonance = "Unknown"
+        self.lock_tracking = {}
+        self.experiment_start_time = 0.0
+        self.final_state = "RUNNING"
+    
+    def set_initial_conditions(self, bodies: List['CelestialBody'], central: 'CelestialBody', target_resonance: str = "Unknown"):
+        """Store initial conditions at experiment start."""
+        self.target_resonance = target_resonance
+        self.experiment_start_time = 0.0
+        self.initial_conditions = {
+            'target_resonance': target_resonance,
+            'central_body': {
+                'name': central.name,
+                'mass': central.mass
+            },
+            'orbiting_bodies': []
+        }
+        
+        for body in bodies:
+            if body.id != central.id:
+                # Calculate distance from central body
+                dx = body.position[0] - central.position[0]
+                dy = body.position[1] - central.position[1]
+                distance = math.sqrt(dx*dx + dy*dy)
+                velocity_mag = math.sqrt(body.velocity[0]**2 + body.velocity[1]**2)
+                
+                self.initial_conditions['orbiting_bodies'].append({
+                    'name': body.name,
+                    'mass': body.mass,
+                    'distance': distance,
+                    'velocity_x': body.velocity[0],
+                    'velocity_y': body.velocity[1],
+                    'velocity_magnitude': velocity_mag
+                })
+    
+    def update_lock_tracking(self, time: float, status_list: List['ResonanceLockStatus']):
+        """Track lock state changes over time."""
+        for status in status_list:
+            pair_key = f"{status.body1_name}-{status.body2_name}"
+            
+            if pair_key not in self.lock_tracking:
+                self.lock_tracking[pair_key] = {
+                    'first_lock_time': None,
+                    'total_locked_time': 0.0,
+                    'last_check_time': time,
+                    'was_locked': False,
+                    'current_status': status.status
+                }
+            
+            tracking = self.lock_tracking[pair_key]
+            dt = time - tracking['last_check_time']
+            
+            is_locked = status.status == "LOCKED"
+            
+            # Track first lock time
+            if is_locked and tracking['first_lock_time'] is None:
+                tracking['first_lock_time'] = time
+            
+            # Track locked duration
+            if tracking['was_locked'] and is_locked:
+                tracking['total_locked_time'] += dt
+            
+            tracking['was_locked'] = is_locked
+            tracking['current_status'] = status.status
+            tracking['last_check_time'] = time
+    
+    def set_final_state(self, state: str):
+        """Set the final state of the experiment."""
+        self.final_state = state
     
     def initialize_body(self, body_id: str, body_name: str):
         """Initialize tracking for a new body."""
@@ -140,6 +217,11 @@ class ResonanceAnalyzer:
         
         # Detect conjunctions
         self._detect_conjunctions(time, bodies, central_body)
+        
+        # Update lock tracking (periodically)
+        if len(self.data_records) % 50 == 0:  # Check every 50 records
+            lock_status = self.analyze_resonance_lock()
+            self.update_lock_tracking(time, lock_status)
         
         # Record data point (every 10 time units to avoid too much data)
         if len(self.data_records) == 0 or time - self.data_records[-1].get('time', 0) > 0.1:
@@ -482,8 +564,45 @@ class ResonanceAnalyzer:
         tab = "\t"
         
         # Header with simulation info
-        output.write(f"ORBITAL RESONANCE ANALYSIS{tab}Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+        output.write(f"ORBITAL RESONANCE EXPERIMENT{tab}Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
         output.write("\n")
+        
+        # ========== EXPERIMENT SUMMARY (START) ==========
+        output.write("="*50 + "\n")
+        output.write("=== INITIAL CONDITIONS (AT START) ===\n")
+        output.write(f"Target Resonance:{tab}{self.target_resonance}\n")
+        
+        if self.initial_conditions:
+            central = self.initial_conditions.get('central_body', {})
+            output.write(f"Central Body:{tab}{central.get('name', 'Unknown')}{tab}Mass: {central.get('mass', 0):.6f} M☉\n")
+            output.write("\n")
+            output.write(f"Planet{tab}Mass (M☉){tab}Distance (AU){tab}Velocity X (AU/yr){tab}Velocity Y (AU/yr){tab}|Velocity| (AU/yr)\n")
+            for body in self.initial_conditions.get('orbiting_bodies', []):
+                output.write(f"{body['name']}{tab}{body['mass']:.6f}{tab}{body['distance']:.4f}{tab}{body['velocity_x']:.4f}{tab}{body['velocity_y']:.4f}{tab}{body['velocity_magnitude']:.4f}\n")
+        else:
+            output.write("(No initial conditions recorded - start simulation from a preset)\n")
+        output.write("\n")
+        
+        # ========== EXPERIMENT RESULTS (AT END) ==========
+        output.write("=== EXPERIMENT RESULTS (AT END) ===\n")
+        output.write(f"Final State:{tab}{self.final_state}\n")
+        
+        # Get lock status
+        lock_statuses = self.analyze_resonance_lock()
+        any_locked = any(s.is_locked for s in lock_statuses)
+        output.write(f"Did It Lock?{tab}{'YES' if any_locked else 'NO'}\n")
+        
+        # Lock timing details per body pair
+        if self.lock_tracking:
+            output.write("\n")
+            output.write(f"Body Pair{tab}First Lock Time (yr){tab}Time Locked (yr){tab}Current Status\n")
+            for pair_key, tracking in self.lock_tracking.items():
+                first_lock = f"{tracking['first_lock_time']:.3f}" if tracking['first_lock_time'] else "Never"
+                total_locked = f"{tracking['total_locked_time']:.3f}"
+                output.write(f"{pair_key}{tab}{first_lock}{tab}{total_locked}{tab}{tracking['current_status']}\n")
+        output.write("\n")
+        
+        output.write("="*50 + "\n\n")
         
         # Section 1: Orbital Period Data
         output.write("=== ORBITAL PERIOD DATA ===\n")
@@ -507,7 +626,7 @@ class ResonanceAnalyzer:
         # Section 3: Resonance Lock Status
         output.write("=== RESONANCE LOCK STATUS ===\n")
         output.write(f"Body 1{tab}Body 2{tab}Period Ratio{tab}Target Resonance{tab}Deviation %{tab}Status{tab}Confidence %{tab}Drift Rate{tab}Locked?\n")
-        for status in self.analyze_resonance_lock():
+        for status in lock_statuses:
             locked_text = "YES" if status.is_locked else "NO"
             output.write(f"{status.body1_name}{tab}{status.body2_name}{tab}{status.period_ratio:.6f}{tab}{status.nearest_resonance}{tab}{status.resonance_deviation*100:.2f}%{tab}{status.status}{tab}{status.confidence*100:.1f}%{tab}{status.drift_rate:.6f}{tab}{locked_text}\n")
         output.write("\n")
@@ -528,6 +647,28 @@ class ResonanceAnalyzer:
                 output.write(f"{pair}{tab}{data['average_interval']:.4f}{tab}{data['regularity']*100:.1f}%{tab}{data['count']}\n")
         
         return output.getvalue()
+    
+    def get_experiment_summary(self) -> Dict:
+        """Get experiment summary for API response."""
+        lock_statuses = self.analyze_resonance_lock()
+        any_locked = any(s.is_locked for s in lock_statuses)
+        
+        # Find the primary pair's lock tracking
+        lock_info = {}
+        for pair_key, tracking in self.lock_tracking.items():
+            lock_info[pair_key] = {
+                'first_lock_time': tracking['first_lock_time'],
+                'total_locked_time': tracking['total_locked_time'],
+                'current_status': tracking['current_status']
+            }
+        
+        return {
+            'initial_conditions': self.initial_conditions,
+            'target_resonance': self.target_resonance,
+            'did_lock': any_locked,
+            'final_state': self.final_state,
+            'lock_tracking': lock_info
+        }
     
     def get_analysis_summary(self) -> Dict:
         """Get complete analysis summary for API response."""
@@ -569,14 +710,41 @@ class ResonanceAnalyzer:
                 for c in self.conjunctions[-20:]  # Last 20 conjunctions
             ],
             'conjunction_patterns': self.get_conjunction_patterns(),
-            'data_points_collected': len(self.data_records)
+            'data_points_collected': len(self.data_records),
+            'experiment_summary': self.get_experiment_summary()
         }
+
+
+@dataclass
+class TidalEvent:
+    """Records a tidal event (close approach or Roche limit warning)."""
+    time: float
+    body1_name: str
+    body2_name: str
+    separation: float
+    roche_limit: float
+    event_type: str  # "CLOSE_APPROACH", "ROCHE_WARNING", "TIDAL_DISRUPTION"
+
+
+@dataclass
+class FailureEvent:
+    """Records a simulation failure event (collision or escape)."""
+    time: float
+    event_type: str  # "COLLISION", "ESCAPE", "EJECTION"
+    body1_name: str
+    body2_name: Optional[str] = None  # Only for collisions
+    details: str = ""
 
 
 class SimulationEngine:
     """
     N-body gravitational simulation using Velocity Verlet integration.
+    Includes tidal force calculations for realistic orbital evolution.
     """
+    
+    # Tidal parameters
+    DEFAULT_TIDAL_Q = 100  # Tidal quality factor (Earth ~12, Jupiter ~10^5)
+    DEFAULT_LOVE_NUMBER = 0.3  # Love number k2 (Earth ~0.3)
     
     def __init__(self):
         self.bodies: List[CelestialBody] = []
@@ -588,6 +756,17 @@ class SimulationEngine:
         self.initial_conditions: List[Dict] = []
         self.total_energy: float = 0.0
         self.analyzer: ResonanceAnalyzer = ResonanceAnalyzer()
+        
+        # Tidal force settings
+        self.tidal_forces_enabled: bool = True
+        self.tidal_strength: float = 1.0  # Multiplier for tidal effects (1.0 = realistic)
+        self.tidal_events: List[TidalEvent] = []
+        self.tidal_heating: Dict[str, float] = {}  # Energy dissipated per body
+        
+        # Failure detection
+        self.failure_events: List[FailureEvent] = []
+        self.escape_distance: float = 50.0  # AU - beyond this is considered escaped
+        self.collision_factor: float = 2.0  # Collision if distance < factor * (r1 + r2)
     
     def add_body(self, body_data: Dict[str, Any]) -> CelestialBody:
         """Add a body to the simulation."""
@@ -614,9 +793,34 @@ class SimulationEngine:
         self.is_paused = False
         self.initial_conditions = []
         self.analyzer.reset()
+        # Also clear failure and tidal events
+        self.failure_events = []
+        self.tidal_events = []
+        self.tidal_heating = {}
     
-    def store_initial_conditions(self):
-        """Store initial conditions for reset."""
+    def clear_planets(self):
+        """Clear all orbiting bodies but keep the central star. Also clears all events."""
+        if len(self.bodies) > 0:
+            # Keep only the first body (central star)
+            central = self.bodies[0]
+            self.bodies = [central]
+            self.accelerations = [[0.0, 0.0]]
+        else:
+            self.bodies = []
+            self.accelerations = []
+        
+        self.time = 0.0
+        self.is_running = False
+        self.is_paused = False
+        self.initial_conditions = []
+        self.analyzer.reset()
+        # Clear all events
+        self.failure_events = []
+        self.tidal_events = []
+        self.tidal_heating = {}
+    
+    def store_initial_conditions(self, target_resonance: str = "Unknown"):
+        """Store initial conditions for reset and experiment tracking."""
         self.initial_conditions = [
             {
                 'position': body.position.copy(),
@@ -624,6 +828,10 @@ class SimulationEngine:
             }
             for body in self.bodies
         ]
+        
+        # Also store in analyzer for experiment export
+        if len(self.bodies) > 1:
+            self.analyzer.set_initial_conditions(self.bodies, self.bodies[0], target_resonance)
     
     def reset(self):
         """Reset simulation to initial conditions."""
@@ -665,8 +873,129 @@ class SimulationEngine:
         """Set simulation time step."""
         self.dt = max(0.0001, min(0.02, dt))
     
+    def _calculate_roche_limit(self, m_primary: float, m_secondary: float, r_secondary: float) -> float:
+        """
+        Calculate the Roche limit - the distance within which tidal forces 
+        would tear apart a fluid body.
+        
+        d = r_secondary * (2 * M_primary / m_secondary)^(1/3)
+        """
+        if m_secondary <= 0 or r_secondary <= 0:
+            return 0.0
+        return r_secondary * math.pow(2.0 * m_primary / m_secondary, 1.0/3.0)
+    
+    def _compute_tidal_acceleration(self, body_idx: int, central_idx: int) -> Tuple[float, float]:
+        """
+        Compute tidal drag acceleration on a body due to a central mass.
+        
+        This models tidal dissipation which causes:
+        - Orbital decay (energy loss)
+        - Eccentricity damping (circularization)
+        
+        The tidal drag is proportional to:
+        a_tidal ∝ (M * R^5) / (Q * r^8) * v_relative
+        
+        Returns (ax, ay) tidal acceleration components.
+        """
+        body = self.bodies[body_idx]
+        central = self.bodies[central_idx]
+        
+        # Vector from central to body
+        dx = body.position[0] - central.position[0]
+        dy = body.position[1] - central.position[1]
+        r = math.sqrt(dx*dx + dy*dy)
+        
+        if r < 0.001:
+            return (0.0, 0.0)
+        
+        # Relative velocity
+        vx = body.velocity[0] - central.velocity[0]
+        vy = body.velocity[1] - central.velocity[1]
+        v_mag = math.sqrt(vx*vx + vy*vy)
+        
+        if v_mag < 1e-10:
+            return (0.0, 0.0)
+        
+        # Tidal dissipation factor
+        # Using simplified tidal model: F_tidal ∝ M*R^5/r^8
+        # Scale by body radius (use visual radius as proxy for physical size)
+        R = body.radius
+        Q = self.DEFAULT_TIDAL_Q
+        k2 = self.DEFAULT_LOVE_NUMBER
+        
+        # Tidal drag magnitude (simplified)
+        # This creates a drag force opposing the orbital motion
+        tidal_factor = (3.0 * k2 * G * central.mass * R**5) / (Q * r**8)
+        tidal_factor *= self.tidal_strength
+        
+        # Apply as drag in direction of motion (causes orbital decay)
+        # The factor is scaled down to prevent numerical instability
+        drag_coeff = min(tidal_factor * 1e-6, 0.001)  # Cap to prevent instability
+        
+        ax = -drag_coeff * vx
+        ay = -drag_coeff * vy
+        
+        # Track tidal heating (energy dissipation rate)
+        heating_rate = drag_coeff * v_mag * v_mag * body.mass
+        self.tidal_heating[body.id] = self.tidal_heating.get(body.id, 0.0) + heating_rate * self.dt
+        
+        return (ax, ay)
+    
+    def _check_tidal_events(self, body_idx: int, central_idx: int):
+        """Check for tidal events like Roche limit approaches."""
+        body = self.bodies[body_idx]
+        central = self.bodies[central_idx]
+        
+        dx = body.position[0] - central.position[0]
+        dy = body.position[1] - central.position[1]
+        r = math.sqrt(dx*dx + dy*dy)
+        
+        # Calculate Roche limit
+        roche = self._calculate_roche_limit(central.mass, body.mass, body.radius)
+        
+        if roche > 0:
+            ratio = r / roche
+            
+            if ratio < 1.0:
+                # Inside Roche limit - tidal disruption!
+                self.tidal_events.append(TidalEvent(
+                    time=self.time,
+                    body1_name=body.name,
+                    body2_name=central.name,
+                    separation=r,
+                    roche_limit=roche,
+                    event_type="TIDAL_DISRUPTION"
+                ))
+            elif ratio < 1.5:
+                # Close to Roche limit - warning
+                # Only add if not already warned recently
+                recent_warnings = [e for e in self.tidal_events[-10:] 
+                                   if e.body1_name == body.name and e.event_type == "ROCHE_WARNING"]
+                if not recent_warnings:
+                    self.tidal_events.append(TidalEvent(
+                        time=self.time,
+                        body1_name=body.name,
+                        body2_name=central.name,
+                        separation=r,
+                        roche_limit=roche,
+                        event_type="ROCHE_WARNING"
+                    ))
+            elif ratio < 3.0:
+                # Close approach - interesting but not dangerous
+                recent_approaches = [e for e in self.tidal_events[-20:] 
+                                     if e.body1_name == body.name and e.event_type == "CLOSE_APPROACH"]
+                if not recent_approaches:
+                    self.tidal_events.append(TidalEvent(
+                        time=self.time,
+                        body1_name=body.name,
+                        body2_name=central.name,
+                        separation=r,
+                        roche_limit=roche,
+                        event_type="CLOSE_APPROACH"
+                    ))
+    
     def _compute_accelerations(self):
-        """Compute gravitational accelerations for all bodies."""
+        """Compute gravitational and tidal accelerations for all bodies."""
         n = len(self.bodies)
         new_accelerations = [[0.0, 0.0] for _ in range(n)]
         
@@ -686,6 +1015,18 @@ class SimulationEngine:
                     a_mag = G * self.bodies[j].mass / (r_soft * r_soft)
                     new_accelerations[i][0] += a_mag * dx / r_mag
                     new_accelerations[i][1] += a_mag * dy / r_mag
+        
+        # Add tidal forces (if enabled and there's a central body)
+        if self.tidal_forces_enabled and n > 1:
+            central_idx = 0  # Assume first body is central
+            for i in range(1, n):
+                # Compute tidal acceleration
+                tidal_ax, tidal_ay = self._compute_tidal_acceleration(i, central_idx)
+                new_accelerations[i][0] += tidal_ax
+                new_accelerations[i][1] += tidal_ay
+                
+                # Check for tidal events
+                self._check_tidal_events(i, central_idx)
         
         self.accelerations = new_accelerations
     
@@ -715,6 +1056,10 @@ class SimulationEngine:
         
         self._compute_total_energy()
         
+        # Check for failure conditions
+        self._check_collisions()
+        self._check_escapes()
+        
         # Update resonance analysis (assume first body is central)
         if len(self.bodies) > 1:
             self.analyzer.update(self.time, self.bodies, self.bodies[0])
@@ -738,6 +1083,92 @@ class SimulationEngine:
                     potential -= G * body.mass * self.bodies[j].mass / r
         
         self.total_energy = kinetic + potential
+    
+    def _check_collisions(self):
+        """Check for collisions between bodies."""
+        n = len(self.bodies)
+        collided_pairs = set()
+        
+        for i in range(n):
+            for j in range(i + 1, n):
+                body1 = self.bodies[i]
+                body2 = self.bodies[j]
+                
+                # Calculate distance
+                dx = body1.position[0] - body2.position[0]
+                dy = body1.position[1] - body2.position[1]
+                distance = math.sqrt(dx*dx + dy*dy)
+                
+                # Collision threshold (sum of radii times factor)
+                collision_dist = self.collision_factor * (body1.radius + body2.radius)
+                
+                if distance < collision_dist:
+                    pair_key = (min(body1.id, body2.id), max(body1.id, body2.id))
+                    # Only record if not already recorded recently
+                    recent_collisions = [
+                        e for e in self.failure_events[-5:]
+                        if e.event_type == "COLLISION" and 
+                        e.body1_name == body1.name and e.body2_name == body2.name
+                    ]
+                    if not recent_collisions and pair_key not in collided_pairs:
+                        self.failure_events.append(FailureEvent(
+                            time=self.time,
+                            event_type="COLLISION",
+                            body1_name=body1.name,
+                            body2_name=body2.name,
+                            details=f"Distance: {distance:.4f} AU (threshold: {collision_dist:.4f} AU)"
+                        ))
+                        collided_pairs.add(pair_key)
+                        # Update experiment final state
+                        self.analyzer.set_final_state("COLLISION")
+    
+    def _check_escapes(self):
+        """Check for bodies escaping the system."""
+        if len(self.bodies) < 2:
+            return
+        
+        central = self.bodies[0]
+        
+        for body in self.bodies[1:]:
+            # Calculate distance from central body
+            dx = body.position[0] - central.position[0]
+            dy = body.position[1] - central.position[1]
+            distance = math.sqrt(dx*dx + dy*dy)
+            
+            # Check if beyond escape distance
+            if distance > self.escape_distance:
+                recent_escapes = [
+                    e for e in self.failure_events[-5:]
+                    if e.event_type == "ESCAPE" and e.body1_name == body.name
+                ]
+                if not recent_escapes:
+                    self.failure_events.append(FailureEvent(
+                        time=self.time,
+                        event_type="ESCAPE",
+                        body1_name=body.name,
+                        details=f"Distance from {central.name}: {distance:.2f} AU (limit: {self.escape_distance} AU)"
+                    ))
+                    # Update experiment final state
+                    self.analyzer.set_final_state("EJECTION")
+            
+            # Check for ejection (positive specific orbital energy = unbound)
+            v_sq = body.velocity[0]**2 + body.velocity[1]**2
+            specific_energy = 0.5 * v_sq - G * central.mass / distance
+            
+            if specific_energy > 0 and distance > 5.0:  # Positive energy and reasonably far
+                recent_ejections = [
+                    e for e in self.failure_events[-10:]
+                    if e.event_type == "EJECTION" and e.body1_name == body.name
+                ]
+                if not recent_ejections:
+                    escape_velocity = math.sqrt(2 * G * central.mass / distance)
+                    current_velocity = math.sqrt(v_sq)
+                    self.failure_events.append(FailureEvent(
+                        time=self.time,
+                        event_type="EJECTION",
+                        body1_name=body.name,
+                        details=f"Unbound orbit! v={current_velocity:.3f}, v_escape={escape_velocity:.3f} AU/yr"
+                    ))
     
     def detect_resonances(self) -> List[Dict]:
         """Detect orbital resonances between bodies using measured periods."""
@@ -809,6 +1240,37 @@ class SimulationEngine:
         """Get current simulation state for API response."""
         analysis_summary = self.analyzer.get_analysis_summary()
         
+        # Get recent tidal events (last 10)
+        recent_tidal = [
+            {
+                'time': e.time,
+                'body1': e.body1_name,
+                'body2': e.body2_name,
+                'separation': e.separation,
+                'roche_limit': e.roche_limit,
+                'type': e.event_type
+            }
+            for e in self.tidal_events[-10:]
+        ]
+        
+        # Get tidal heating summary
+        tidal_heating_summary = {
+            body_id: round(heat, 6) 
+            for body_id, heat in self.tidal_heating.items()
+        }
+        
+        # Get recent failure events (last 10)
+        recent_failures = [
+            {
+                'time': e.time,
+                'type': e.event_type,
+                'body1': e.body1_name,
+                'body2': e.body2_name,
+                'details': e.details
+            }
+            for e in self.failure_events[-10:]
+        ]
+        
         return {
             'time': self.time,
             'dt': self.dt,
@@ -817,7 +1279,19 @@ class SimulationEngine:
             'total_energy': self.total_energy,
             'bodies': [body.to_dict() for body in self.bodies],
             'resonances': self.detect_resonances(),
-            'analysis': analysis_summary
+            'analysis': analysis_summary,
+            'tidal': {
+                'enabled': self.tidal_forces_enabled,
+                'strength': self.tidal_strength,
+                'events': recent_tidal,
+                'heating': tidal_heating_summary
+            },
+            'failures': {
+                'events': recent_failures,
+                'total_collisions': len([e for e in self.failure_events if e.event_type == "COLLISION"]),
+                'total_escapes': len([e for e in self.failure_events if e.event_type == "ESCAPE"]),
+                'total_ejections': len([e for e in self.failure_events if e.event_type == "EJECTION"])
+            }
         }
 
 
@@ -876,13 +1350,60 @@ def create_resonant_pair() -> List[Dict]:
     inner_dist = 0.8
     inner_vel = math.sqrt(G * star_mass / inner_dist)
     
-    outer_dist = inner_dist * (2.0)**(2/3)
+    # For 2:1 resonance: T_outer/T_inner = 2
+    # From Kepler's 3rd law: (a_outer/a_inner)^(3/2) = T_outer/T_inner
+    # So: a_outer = a_inner * 2^(2/3)
+    outer_dist = inner_dist * (2.0)**(2/3)  # ≈ 1.27 AU
     outer_vel = math.sqrt(G * star_mass / outer_dist)
     
     return [
         {'id': 'star', 'name': 'Star', 'mass': 1.0, 'position': [0, 0], 'velocity': [0, 0], 'color': '#ffdd44', 'radius': 0.1},
         {'id': 'inner', 'name': 'Inner', 'mass': 0.0001, 'position': [inner_dist, 0], 'velocity': [0, inner_vel], 'color': '#44ffaa', 'radius': 0.04},
         {'id': 'outer', 'name': 'Outer', 'mass': 0.0001, 'position': [outer_dist, 0], 'velocity': [0, outer_vel], 'color': '#ff44aa', 'radius': 0.04},
+    ]
+
+
+def create_3_2_resonance() -> List[Dict]:
+    """
+    Create reliable 3:2 resonant pair.
+    T_outer/T_inner = 3/2 = 1.5
+    a_outer = a_inner * (1.5)^(2/3) ≈ 1.31 * a_inner
+    """
+    star_mass = 1.0
+    
+    inner_dist = 0.8
+    inner_vel = math.sqrt(G * star_mass / inner_dist)
+    
+    # For 3:2 resonance: a_outer = a_inner * (3/2)^(2/3)
+    outer_dist = inner_dist * (1.5)**(2/3)  # ≈ 1.04 AU
+    outer_vel = math.sqrt(G * star_mass / outer_dist)
+    
+    return [
+        {'id': 'star', 'name': 'Star', 'mass': 1.0, 'position': [0, 0], 'velocity': [0, 0], 'color': '#ffdd44', 'radius': 0.1},
+        {'id': 'inner', 'name': 'Inner (3:2)', 'mass': 0.0001, 'position': [inner_dist, 0], 'velocity': [0, inner_vel], 'color': '#ff6b6b', 'radius': 0.04},
+        {'id': 'outer', 'name': 'Outer (3:2)', 'mass': 0.0001, 'position': [outer_dist, 0], 'velocity': [0, outer_vel], 'color': '#4ecdc4', 'radius': 0.04},
+    ]
+
+
+def create_4_3_resonance() -> List[Dict]:
+    """
+    Create reliable 4:3 resonant pair.
+    T_outer/T_inner = 4/3 ≈ 1.333
+    a_outer = a_inner * (4/3)^(2/3) ≈ 1.21 * a_inner
+    """
+    star_mass = 1.0
+    
+    inner_dist = 0.8
+    inner_vel = math.sqrt(G * star_mass / inner_dist)
+    
+    # For 4:3 resonance: a_outer = a_inner * (4/3)^(2/3)
+    outer_dist = inner_dist * (4/3)**(2/3)  # ≈ 0.97 AU
+    outer_vel = math.sqrt(G * star_mass / outer_dist)
+    
+    return [
+        {'id': 'star', 'name': 'Star', 'mass': 1.0, 'position': [0, 0], 'velocity': [0, 0], 'color': '#ffdd44', 'radius': 0.1},
+        {'id': 'inner', 'name': 'Inner (4:3)', 'mass': 0.0001, 'position': [inner_dist, 0], 'velocity': [0, inner_vel], 'color': '#45b7d1', 'radius': 0.04},
+        {'id': 'outer', 'name': 'Outer (4:3)', 'mass': 0.0001, 'position': [outer_dist, 0], 'velocity': [0, outer_vel], 'color': '#96ceb4', 'radius': 0.04},
     ]
 
 
@@ -1087,10 +1608,12 @@ def create_custom_blank() -> List[Dict]:
 PRESETS = {
     # Custom / blank
     'custom': create_custom_blank,
-    # Stable resonance presets
+    # Stable resonance presets - RELIABLE FOR DATA COLLECTION
     'jupiter_moons': create_jupiter_moons,
     'solar_system': create_inner_solar_system,
-    'resonant_pair': create_resonant_pair,
+    'resonant_pair': create_resonant_pair,      # 2:1 resonance
+    'resonance_3_2': create_3_2_resonance,      # 3:2 resonance
+    'resonance_4_3': create_4_3_resonance,      # 4:3 resonance
     'trappist': create_trappist_system,
     # Unstable/collision presets
     'crossing_orbits': create_crossing_orbits,

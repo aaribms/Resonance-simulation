@@ -154,6 +154,11 @@ function App() {
     setEditingBody(null);
   };
 
+  // Tidal force handler
+  const handleToggleTidal = () => {
+    sendMessage({ action: 'toggle_tidal' });
+  };
+
   return (
     <div className="app">
       <header className="app-header">
@@ -209,9 +214,11 @@ function App() {
           onToggleBodyCreator={() => setShowBodyCreator(!showBodyCreator)}
           onToggleHistory={() => setShowHistory(!showHistory)}
           onToggleAnalysis={() => setShowAnalysis(!showAnalysis)}
+          onToggleTidal={handleToggleTidal}
           onClear={handleClearBodies}
           showEquations={showEquations}
           showAnalysis={showAnalysis}
+          tidalEnabled={simulationState.tidal?.enabled ?? true}
           historyCount={simulationState.history?.length || 0}
         />
       </footer>

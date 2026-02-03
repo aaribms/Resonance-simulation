@@ -79,6 +79,24 @@ def get_state():
     return simulation.get_state()
 
 
+# Mapping from preset ID to target resonance for experiment tracking
+PRESET_RESONANCES = {
+    'custom': 'Custom',
+    'jupiter_moons': '1:2:4',
+    'solar_system': 'Mixed',
+    'resonant_pair': '2:1',
+    'resonance_3_2': '3:2',
+    'resonance_4_3': '4:3',
+    'trappist': 'Chain (8:5, 5:3, 3:2, etc.)',
+    'crossing_orbits': 'None (Unstable)',
+    'resonance_drift': 'Near 2:1 (Drifting)',
+    'chaotic_3body': 'None (Chaotic)',
+    'collision_course': 'None (Collision)',
+    'unstable_packed': 'None (Packed)',
+    'retrograde_intruder': 'None (Retrograde)',
+}
+
+
 @app.get("/api/presets")
 def get_presets():
     """Get list of available preset systems, categorized."""
@@ -88,6 +106,8 @@ def get_presets():
             {"id": "jupiter_moons", "name": "Jupiter's Moons (1:2:4)"},
             {"id": "solar_system", "name": "Inner Solar System"},
             {"id": "resonant_pair", "name": "2:1 Resonant Pair"},
+            {"id": "resonance_3_2", "name": "3:2 Resonant Pair"},
+            {"id": "resonance_4_3", "name": "4:3 Resonant Pair"},
             {"id": "trappist", "name": "TRAPPIST-1 System"},
         ],
         "collision_presets": [
@@ -113,7 +133,8 @@ def load_preset(preset_id: str):
     for body_data in bodies_data:
         simulation.add_body(body_data)
     
-    simulation.store_initial_conditions()
+    target_resonance = PRESET_RESONANCES.get(preset_id, "Unknown")
+    simulation.store_initial_conditions(target_resonance)
     return simulation.get_state()
 
 
@@ -177,6 +198,66 @@ def update_body(body_id: str, update: BodyUpdate):
             simulation._compute_accelerations()
             return {"status": "updated", "body": body.to_dict()}
     return {"error": f"Body not found: {body_id}"}
+
+
+# =============================================================================
+# TIDAL FORCES API ENDPOINTS
+# =============================================================================
+
+class TidalSettings(BaseModel):
+    enabled: Optional[bool] = None
+    strength: Optional[float] = None
+
+
+@app.get("/api/tidal")
+def get_tidal_settings():
+    """Get current tidal force settings."""
+    return {
+        "enabled": simulation.tidal_forces_enabled,
+        "strength": simulation.tidal_strength,
+        "events_count": len(simulation.tidal_events),
+        "heating": simulation.tidal_heating
+    }
+
+
+@app.post("/api/tidal")
+def update_tidal_settings(settings: TidalSettings):
+    """Update tidal force settings."""
+    if settings.enabled is not None:
+        simulation.tidal_forces_enabled = settings.enabled
+    if settings.strength is not None:
+        simulation.tidal_strength = max(0.0, min(10.0, settings.strength))
+    return {
+        "status": "updated",
+        "enabled": simulation.tidal_forces_enabled,
+        "strength": simulation.tidal_strength
+    }
+
+
+@app.get("/api/tidal/events")
+def get_tidal_events():
+    """Get all recorded tidal events."""
+    return {
+        "events": [
+            {
+                'time': e.time,
+                'body1': e.body1_name,
+                'body2': e.body2_name,
+                'separation': e.separation,
+                'roche_limit': e.roche_limit,
+                'type': e.event_type
+            }
+            for e in simulation.tidal_events
+        ]
+    }
+
+
+@app.delete("/api/tidal/events")
+def clear_tidal_events():
+    """Clear tidal event history."""
+    simulation.tidal_events = []
+    simulation.tidal_heating = {}
+    return {"status": "cleared"}
 
 
 @app.post("/api/control")
@@ -456,11 +537,12 @@ async def websocket_endpoint(websocket: WebSocket):
                         simulation.clear_bodies()
                         for body_data in PRESETS[preset_id]():
                             simulation.add_body(body_data)
-                        simulation.store_initial_conditions()
+                        target_resonance = PRESET_RESONANCES.get(preset_id, "Unknown")
+                        simulation.store_initial_conditions(target_resonance)
                 elif message.get('action') == 'add_body':
                     simulation.add_body(message.get('body', {}))
                 elif message.get('action') == 'clear':
-                    simulation.clear_bodies()
+                    simulation.clear_planets()  # Keep star, clear planets and events
                 elif message.get('action') == 'save':
                     name = message.get('name', 'Unnamed')
                     description = message.get('description', '')
@@ -518,6 +600,13 @@ async def websocket_endpoint(websocket: WebSocket):
                                 body.radius = float(updates['radius'])
                             simulation._compute_accelerations()
                             break
+                elif message.get('action') == 'toggle_tidal':
+                    simulation.tidal_forces_enabled = not simulation.tidal_forces_enabled
+                elif message.get('action') == 'set_tidal':
+                    if 'enabled' in message:
+                        simulation.tidal_forces_enabled = message['enabled']
+                    if 'strength' in message:
+                        simulation.tidal_strength = max(0.0, min(10.0, message['strength']))
                     
             except asyncio.TimeoutError:
                 pass

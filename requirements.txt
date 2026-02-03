@@ -1,5 +1,9 @@
-fastapi>=0.100.0
-uvicorn[standard]>=0.23.0
-websockets>=11.0
-pydantic>=2.0.0
+numpy>=1.20.0
+matplotlib>=3.5.0
+scipy>=1.7.0
+
+# For orbital_resonance_sim.py:
+# - numpy: Array operations and physics calculations
+# - matplotlib: Visualization and animation
+# - scipy: Integration methods (optional, used in resonance_simulation.py)
 

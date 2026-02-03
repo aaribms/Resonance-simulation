@@ -10,8 +10,9 @@ const equations = [
   { name: "Eccentricity", formula: "e = √(1 + 2EL²/(G²M²m³))" },
   { name: "Velocity Verlet (Position)", formula: "x(t+dt) = x + v·dt + ½a·dt²" },
   { name: "Velocity Verlet (Velocity)", formula: "v(t+dt) = v + ½(a + a')·dt" },
-  { name: "ECE Resonance Potential", formula: "V = V_coulomb × A(κ) + V_spin" },
-  { name: "Spin Connection", formula: "ω ∝ 1/r" },
+  { name: "Tidal Acceleration", formula: "a_tidal ≈ 2GM·R/r³" },
+  { name: "Roche Limit", formula: "d = R·(2M/m)^(1/3)" },
+  { name: "Tidal Dissipation", formula: "Q = ω·E_stored/Ė_dissipated" },
 ];
 
 const EquationsPanel = () => {

@@ -8,7 +8,7 @@ const InfoPanel = ({
   onUpdateBody, 
   onCancelEdit 
 }) => {
-  const { time, dt, is_running, is_paused, total_energy, bodies, resonances } = state;
+  const { time, dt, is_running, is_paused, total_energy, bodies, resonances, failures } = state;
   
   // Edit form state
   const [editForm, setEditForm] = useState({
@@ -328,6 +328,37 @@ const InfoPanel = ({
               {res.body1} — {res.body2}: <strong>{res.ratio}</strong>
             </div>
           ))}
+        </div>
+      )}
+
+      {failures && failures.events && failures.events.length > 0 && (
+        <div className="info-section failures">
+          <h3>⚠️ Failure Events</h3>
+          <div className="failure-summary">
+            {failures.total_collisions > 0 && (
+              <span className="failure-count collision">💥 {failures.total_collisions} collision{failures.total_collisions !== 1 ? 's' : ''}</span>
+            )}
+            {failures.total_escapes > 0 && (
+              <span className="failure-count escape">🚀 {failures.total_escapes} escape{failures.total_escapes !== 1 ? 's' : ''}</span>
+            )}
+            {failures.total_ejections > 0 && (
+              <span className="failure-count ejection">💨 {failures.total_ejections} ejection{failures.total_ejections !== 1 ? 's' : ''}</span>
+            )}
+          </div>
+          <div className="failure-events">
+            {failures.events.slice(-5).reverse().map((event, index) => (
+              <div key={index} className={`failure-event ${event.type.toLowerCase()}`}>
+                <span className="failure-type">
+                  {event.type === 'COLLISION' && '💥'}
+                  {event.type === 'ESCAPE' && '🚀'}
+                  {event.type === 'EJECTION' && '💨'}
+                  {event.type}
+                </span>
+                <span className="failure-body">{event.body1}{event.body2 && ` ↔ ${event.body2}`}</span>
+                <span className="failure-time">t={event.time.toFixed(2)} yr</span>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 

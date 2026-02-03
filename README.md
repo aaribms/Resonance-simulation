@@ -76,8 +76,8 @@ Click **"📐 Equations"** to view the physics formulas used:
 ```
 Resonance Testing Program/
 ├── server/
-│   ├── main.py           # FastAPI server
-│   ├── simulation.py     # Physics engine
+│   ├── main.py           # FastAPI server with REST & WebSocket
+│   ├── simulation.py     # Physics engine & analysis
 │   └── requirements.txt  # Python dependencies
 ├── frontend/
 │   ├── public/
@@ -86,15 +86,19 @@ Resonance Testing Program/
 │   │   ├── App.jsx
 │   │   ├── index.js
 │   │   ├── components/
-│   │   │   ├── SimulationCanvas.jsx
-│   │   │   ├── ControlPanel.jsx
-│   │   │   ├── InfoPanel.jsx
-│   │   │   ├── EquationsPanel.jsx
-│   │   │   └── BodyCreator.jsx
+│   │   │   ├── SimulationCanvas.jsx  # Main canvas visualization
+│   │   │   ├── ControlPanel.jsx      # Start/stop/speed controls
+│   │   │   ├── InfoPanel.jsx         # Body information display
+│   │   │   ├── EquationsPanel.jsx    # Physics equations reference
+│   │   │   ├── BodyCreator.jsx       # Custom body creation
+│   │   │   ├── HistoryPanel.jsx      # Save/load simulations
+│   │   │   └── AnalysisPanel.jsx     # Resonance analysis display
 │   │   └── styles/
 │   │       └── App.css
 │   └── package.json
 ├── orbital_resonance_sim.py  # Original matplotlib version
+├── resonance_simulation.py   # Alternative simulation script
+├── requirements.txt          # Root Python dependencies
 └── README.md
 ```
 
@@ -120,8 +124,17 @@ The simulation uses:
 | `/api/preset/{id}` | POST | Load a preset system |
 | `/api/bodies` | POST | Add a new body |
 | `/api/bodies` | DELETE | Clear all bodies |
+| `/api/bodies/{id}` | DELETE | Delete specific body |
+| `/api/bodies/{id}` | PUT | Update body properties |
 | `/api/control` | POST | Control simulation (start/stop/pause/reset) |
 | `/api/speed` | POST | Set simulation speed |
+| `/api/analysis` | GET | Get resonance analysis data |
+| `/api/tidal` | GET/POST | Get/set tidal force settings |
+| `/api/history` | GET | List saved simulations |
+| `/api/history/save` | POST | Save current simulation |
+| `/api/history/{id}/load` | POST | Load saved simulation |
+| `/api/history/{id}` | DELETE | Delete saved simulation |
+| `/api/export/data` | GET | Export simulation as CSV |
 | `/ws` | WebSocket | Real-time updates |
 
 ## 📜 Based On
